@@ -308,30 +308,43 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* 상단 헤더 */}
-      <header className="border-b border-slate-200 bg-white">
+      {/* 상단 헤더 - NEEDs Lab (경상국립대학교 차세대 에너지 환경 기계 연구실) 테마 */}
+      <header className="border-b border-[#1b3a5c] bg-[#0f2942] text-white shadow-sm">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold tracking-wider text-indigo-600 uppercase">
-                Mechanical Engineering Lab
-              </p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-                연구 아카이브 &amp; 콘텐츠 아이디어 허브
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wider text-teal-300 uppercase">
+                <span>NEEDs Lab · 경상국립대학교</span>
+                <span className="text-slate-400">|</span>
+                <a
+                  href="https://needs.gnu.ac.kr/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-slate-200 underline-offset-4 hover:text-teal-300 hover:underline"
+                >
+                  연구실 홈페이지
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                차세대 에너지 환경 기계 연구실 · 연구 아카이브
               </h1>
+              <p className="mt-0.5 text-xs text-slate-300">
+                Next-generation Energy and Environmental Devices Laboratory
+              </p>
             </div>
 
             {/* Google 로그인 / 로그아웃 */}
             <div className="flex items-center gap-3">
               {user ? (
                 <div className="flex items-center gap-2.5">
-                  <div className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700">
+                  <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-slate-100 backdrop-blur-sm">
                     {isAdmin && (
-                      <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                      <ShieldCheck className="h-4 w-4 text-teal-300" />
                     )}
                     <span>{user.email}</span>
                     {isAdmin && (
-                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] font-bold text-teal-200">
                         관리자
                       </span>
                     )}
@@ -339,7 +352,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/20"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     로그아웃
@@ -349,7 +362,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLogin}
-                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-600"
+                  className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-500"
                 >
                   <LogIn className="h-3.5 w-3.5" />
                   Google 로그인
@@ -359,14 +372,14 @@ export default function App() {
           </div>
 
           {/* 탭 전환 버튼 */}
-          <nav className="flex w-fit rounded-xl bg-slate-100 p-1">
+          <nav className="flex w-fit rounded-xl bg-white/10 p-1">
             <button
               type="button"
               onClick={() => setActiveTab('archive')}
               className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
                 activeTab === 'archive'
-                  ? 'bg-white text-indigo-600 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-[#0f2942] shadow-sm'
+                  : 'text-slate-200 hover:text-white'
               }`}
             >
               <BookOpen className="h-4 w-4" />
@@ -377,8 +390,8 @@ export default function App() {
               onClick={() => setActiveTab('ideas')}
               className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
                 activeTab === 'ideas'
-                  ? 'bg-white text-indigo-600 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-[#0f2942] shadow-sm'
+                  : 'text-slate-200 hover:text-white'
               }`}
             >
               <Lightbulb className="h-4 w-4" />
@@ -866,6 +879,26 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {/* 하단 연구실 정보 푸터 */}
+      <footer className="mt-12 border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <p className="font-medium text-slate-700">
+            NEEDs Lab (차세대 에너지 환경 기계 연구실) · 경상국립대학교 403동 305호
+          </p>
+          <p>
+            문의: dkim@gnu.ac.kr ·{' '}
+            <a
+              href="https://needs.gnu.ac.kr/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#0f2942] underline-offset-2 hover:underline"
+            >
+              needs.gnu.ac.kr
+            </a>
+          </p>
+        </div>
+      </footer>
     </div>
   );
 }
