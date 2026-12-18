@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
+  CheckCircle2,
+  ClipboardList,
   ExternalLink,
-  Lightbulb,
+  FolderKanban,
+  Lock,
   LogIn,
   LogOut,
   Pencil,
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
@@ -25,203 +32,253 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { ADMIN_EMAIL, auth, db, googleProvider } from './firebase';
-import { INITIAL_IDEAS, INITIAL_PAPERS } from './data/sampleData';
+import {
+  INITIAL_MEETINGS,
+  INITIAL_PAPERS,
+  INITIAL_PROJECTS,
+  INITIAL_TASKS,
+} from './data/sampleData';
 
-const CATEGORIES = ['교육 콘텐츠', '연구 홍보', '기술 블로그', '논문/세미나'];
-const STATUSES = ['아이디어', '초고 작성', '검토 중', '발행 완료'];
+const PAPER_STATUSES = [
+  '초고 작성',
+  '내부 검토',
+  '투고 완료',
+  '수정 중',
+  '게재 확정',
+];
 
-const STATUS_BADGE_STYLES = {
-  아이디어: 'bg-slate-100 text-slate-700 border-slate-200',
-  '초고 작성': 'bg-amber-50 text-amber-700 border-amber-200',
-  '검토 중': 'bg-blue-50 text-blue-700 border-blue-200',
-  '발행 완료': 'bg-emerald-50 text-emerald-700 border-emerald-200',
+const PAPER_STATUS_STYLES = {
+  '초고 작성': 'bg-slate-100 text-slate-700',
+  '내부 검토': 'bg-amber-50 text-amber-700',
+  '투고 완료': 'bg-blue-50 text-blue-700',
+  '수정 중': 'bg-purple-50 text-purple-700',
+  '게재 확정': 'bg-emerald-50 text-emerald-700',
 };
 
-const EMPTY_IDEA_FORM = {
-  title: '',
-  body: '',
-  category: '교육 콘텐츠',
-  status: '아이디어',
-};
-
-const EMPTY_PAPER_FORM = {
-  title: '',
-  summary: '',
-  tagsText: '',
-  authors: '',
-  year: new Date().getFullYear().toString(),
-  linkType: 'DOI',
-  linkUrl: '',
+const TASK_STATUSES = ['대기', '진행 중', '완료'];
+const PRIORITY_STYLES = {
+  높음: 'bg-red-50 text-red-700 border-red-200',
+  보통: 'bg-amber-50 text-amber-700 border-amber-200',
+  낮음: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('archive');
 
-  // 인증 상태
+  // 인증 및 권한 상태 (RBAC: admin / researcher / visitor)
   const [user, setUser] = useState(null);
-  const isAdmin = user?.email === ADMIN_EMAIL;
+  const [labMembers, setLabMembers] = useState([]);
+  const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+  const [newMemberEmail, setNewMemberEmail] = useState('');
 
-  // 연구 아카이브 상태
-  const [firestorePapers, setFirestorePapers] = useState([]);
+  const isAdmin = user?.email === ADMIN_EMAIL;
+  const isResearcher =
+    isAdmin ||
+    (user?.email && labMembers.some((m) => m.email === user.email));
+
+  // Firestore 데이터 상태
+  const [fsPapers, setFsPapers] = useState([]);
   const [papersLoaded, setPapersLoaded] = useState(false);
+  const [fsProjects, setFsProjects] = useState([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [fsTasks, setFsTasks] = useState([]);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [fsMeetings, setFsMeetings] = useState([]);
+  const [meetingsLoaded, setMeetingsLoaded] = useState(false);
+
+  // 연구 아카이브 필터 & 폼
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('전체');
   const [isPaperFormOpen, setIsPaperFormOpen] = useState(false);
   const [editingPaperId, setEditingPaperId] = useState(null);
-  const [paperForm, setPaperForm] = useState(EMPTY_PAPER_FORM);
+  const [paperForm, setPaperForm] = useState({
+    title: '',
+    summary: '',
+    tagsText: '',
+    authors: '',
+    year: new Date().getFullYear().toString(),
+    paperStatus: '초고 작성',
+    linkType: 'DOI',
+    linkUrl: '',
+  });
 
-  // 콘텐츠 아이디어/초고 상태
-  const [firestoreIdeas, setFirestoreIdeas] = useState([]);
-  const [ideasLoaded, setIdeasLoaded] = useState(false);
-  const [isIdeaFormOpen, setIsIdeaFormOpen] = useState(false);
-  const [editingIdeaId, setEditingIdeaId] = useState(null);
-  const [ideaForm, setIdeaForm] = useState(EMPTY_IDEA_FORM);
+  // 연구과제 폼
+  const [isProjectFormOpen, setIsProjectFormOpen] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState(null);
+  const [projectForm, setProjectForm] = useState({
+    title: '',
+    period: '',
+    lead: '',
+    progress: 30,
+    status: '진행 중',
+    description: '',
+  });
+
+  // 연구원별 업무 폼
+  const [isTaskFormOpen, setIsTaskFormOpen] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [taskForm, setTaskForm] = useState({
+    title: '',
+    assignee: '',
+    project: '',
+    priority: '보통',
+    dueDate: '',
+    status: '대기',
+  });
+
+  // 미팅 기록 폼 & AI 분석 상태
+  const [isMeetingFormOpen, setIsMeetingFormOpen] = useState(false);
+  const [editingMeetingId, setEditingMeetingId] = useState(null);
+  const [meetingForm, setMeetingForm] = useState({
+    title: '',
+    date: new Date().toISOString().slice(0, 10),
+    attendees: '',
+    notes: '',
+  });
+  const [aiLoadingId, setAiLoadingId] = useState(null);
+  const [aiResults, setAiResults] = useState({});
 
   // Firebase Auth 구독
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-    });
-    return () => unsubscribe();
+    return onAuthStateChanged(auth, (currentUser) => setUser(currentUser));
   }, []);
 
-  // Firestore 실시간 구독: 연구 아카이브 (papers)
+  // Firestore 실시간 구독들
   useEffect(() => {
-    const q = query(collection(db, 'papers'), orderBy('createdAt', 'desc'));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        }));
-        setFirestorePapers(list);
+    const unsubMembers = onSnapshot(
+      collection(db, 'lab_members'),
+      (snap) => {
+        setLabMembers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {}
+    );
+    const unsubPapers = onSnapshot(
+      query(collection(db, 'papers'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setFsPapers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         setPapersLoaded(true);
       },
-      () => {
-        setPapersLoaded(true);
-      }
+      () => setPapersLoaded(true)
     );
-    return () => unsubscribe();
-  }, []);
-
-  // Firestore 실시간 구독: 콘텐츠 아이디어 (ideas)
-  useEffect(() => {
-    const q = query(collection(db, 'ideas'), orderBy('createdAt', 'desc'));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        }));
-        setFirestoreIdeas(list);
-        setIdeasLoaded(true);
+    const unsubProjects = onSnapshot(
+      query(collection(db, 'projects'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setFsProjects(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setProjectsLoaded(true);
       },
-      () => {
-        setIdeasLoaded(true);
-      }
+      () => setProjectsLoaded(true)
     );
-    return () => unsubscribe();
+    const unsubTasks = onSnapshot(
+      query(collection(db, 'tasks'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setFsTasks(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setTasksLoaded(true);
+      },
+      () => setTasksLoaded(true)
+    );
+    const unsubMeetings = onSnapshot(
+      query(collection(db, 'meetings'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setFsMeetings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setMeetingsLoaded(true);
+      },
+      () => setMeetingsLoaded(true)
+    );
+    return () => {
+      unsubMembers();
+      unsubPapers();
+      unsubProjects();
+      unsubTasks();
+      unsubMeetings();
+    };
   }, []);
 
-  // Firestore에 데이터가 아직 없으면 샘플 데이터를 미리보기로 표시
+  // 샘플 데이터 폴백
   const papers =
-    papersLoaded && firestorePapers.length > 0
-      ? firestorePapers
-      : INITIAL_PAPERS;
-  const ideas =
-    ideasLoaded && firestoreIdeas.length > 0 ? firestoreIdeas : INITIAL_IDEAS;
-  const isUsingSamplePapers = papersLoaded && firestorePapers.length === 0;
-  const isUsingSampleIdeas = ideasLoaded && firestoreIdeas.length === 0;
+    papersLoaded && fsPapers.length > 0 ? fsPapers : INITIAL_PAPERS;
+  const isSamplePapers = papersLoaded && fsPapers.length === 0;
 
-  // Google 로그인 / 로그아웃
+  const projects =
+    projectsLoaded && fsProjects.length > 0 ? fsProjects : INITIAL_PROJECTS;
+  const isSampleProjects = projectsLoaded && fsProjects.length === 0;
+
+  const tasks = tasksLoaded && fsTasks.length > 0 ? fsTasks : INITIAL_TASKS;
+  const isSampleTasks = tasksLoaded && fsTasks.length === 0;
+
+  const meetings =
+    meetingsLoaded && fsMeetings.length > 0 ? fsMeetings : INITIAL_MEETINGS;
+  const isSampleMeetings = meetingsLoaded && fsMeetings.length === 0;
+
+  // 로그인 / 로그아웃
   const handleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      alert(`로그인 중 오류가 발생했습니다: ${error.message}`);
+    } catch (err) {
+      alert(`로그인 오류: ${err.message}`);
     }
   };
+  const handleLogout = async () => signOut(auth);
 
-  const handleLogout = async () => {
-    await signOut(auth);
+  // 연구원 권한 추가/삭제 (관리자 전용)
+  const handleAddMember = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || !newMemberEmail.trim()) return;
+    try {
+      await addDoc(collection(db, 'lab_members'), {
+        email: newMemberEmail.trim().toLowerCase(),
+        addedAt: serverTimestamp(),
+      });
+      setNewMemberEmail('');
+    } catch (err) {
+      alert(`연구원 추가 실패: ${err.message}`);
+    }
+  };
+  const handleRemoveMember = async (id) => {
+    if (!isAdmin) return;
+    await deleteDoc(doc(db, 'lab_members', id));
   };
 
-  // 모든 태그 추출
+  // 연구 아카이브 필터링
   const allTags = useMemo(() => {
-    const tagSet = new Set();
-    papers.forEach((paper) =>
-      (paper.tags || []).forEach((tag) => tagSet.add(tag))
-    );
-    return ['전체', ...Array.from(tagSet)];
+    const s = new Set();
+    papers.forEach((p) => (p.tags || []).forEach((t) => s.add(t)));
+    return ['전체', ...Array.from(s)];
   }, [papers]);
 
-  // 검색어 + 태그 필터링된 논문 목록
   const filteredPapers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return papers.filter((paper) => {
-      const tags = paper.tags || [];
-      const matchesTag = selectedTag === '전체' || tags.includes(selectedTag);
-      const matchesQuery =
+    return papers.filter((p) => {
+      const tags = p.tags || [];
+      const okTag = selectedTag === '전체' || tags.includes(selectedTag);
+      const okQuery =
         !q ||
-        (paper.title || '').toLowerCase().includes(q) ||
-        (paper.summary || '').toLowerCase().includes(q) ||
-        (paper.authors || '').toLowerCase().includes(q) ||
+        (p.title || '').toLowerCase().includes(q) ||
+        (p.summary || '').toLowerCase().includes(q) ||
+        (p.authors || '').toLowerCase().includes(q) ||
         tags.some((t) => t.toLowerCase().includes(q));
-      return matchesTag && matchesQuery;
+      return okTag && okQuery;
     });
   }, [papers, searchQuery, selectedTag]);
 
-  // 연구 자료 폼 열기/닫기/저장/삭제 (관리자 전용)
-  const openCreatePaperForm = () => {
-    setEditingPaperId(null);
-    setPaperForm(EMPTY_PAPER_FORM);
-    setIsPaperFormOpen(true);
-  };
-
-  const openEditPaperForm = (paper) => {
-    setEditingPaperId(paper.id);
-    setPaperForm({
-      title: paper.title || '',
-      summary: paper.summary || '',
-      tagsText: (paper.tags || []).join(', '),
-      authors: paper.authors || '',
-      year: paper.year || '',
-      linkType: paper.linkType || 'DOI',
-      linkUrl: paper.linkUrl || '',
-    });
-    setIsPaperFormOpen(true);
-  };
-
-  const closePaperForm = () => {
-    setIsPaperFormOpen(false);
-    setEditingPaperId(null);
-    setPaperForm(EMPTY_PAPER_FORM);
-  };
-
+  // 논문 저장/삭제
   const handleSavePaper = async (e) => {
     e.preventDefault();
-    if (!isAdmin) return;
-    if (!paperForm.title.trim() || !paperForm.summary.trim()) return;
-
-    const tags = paperForm.tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-
+    if (!isResearcher) return;
     const payload = {
       title: paperForm.title.trim(),
       summary: paperForm.summary.trim(),
-      tags,
+      tags: paperForm.tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
       authors: paperForm.authors.trim(),
       year: paperForm.year.trim(),
+      paperStatus: paperForm.paperStatus,
       linkType: paperForm.linkType,
       linkUrl: paperForm.linkUrl.trim() || 'https://drive.google.com/',
     };
-
     try {
-      if (editingPaperId && !isUsingSamplePapers) {
+      if (editingPaperId && !isSamplePapers) {
         await updateDoc(doc(db, 'papers', editingPaperId), payload);
       } else {
         await addDoc(collection(db, 'papers'), {
@@ -229,86 +286,133 @@ export default function App() {
           createdAt: serverTimestamp(),
         });
       }
-      closePaperForm();
-    } catch (error) {
-      alert(`저장 실패 (Firestore 보안 규칙을 확인하세요): ${error.message}`);
+      setIsPaperFormOpen(false);
+      setEditingPaperId(null);
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
     }
   };
 
-  const handleDeletePaper = async (id) => {
-    if (!isAdmin || isUsingSamplePapers) return;
-    try {
-      await deleteDoc(doc(db, 'papers', id));
-    } catch (error) {
-      alert(`삭제 실패: ${error.message}`);
-    }
-  };
-
-  // 아이디어 폼 열기/닫기/저장/삭제 (관리자 전용)
-  const openCreateIdeaForm = () => {
-    setEditingIdeaId(null);
-    setIdeaForm(EMPTY_IDEA_FORM);
-    setIsIdeaFormOpen(true);
-  };
-
-  const openEditIdeaForm = (idea) => {
-    setEditingIdeaId(idea.id);
-    setIdeaForm({
-      title: idea.title,
-      body: idea.body,
-      category: idea.category,
-      status: idea.status,
-    });
-    setIsIdeaFormOpen(true);
-  };
-
-  const closeIdeaForm = () => {
-    setIsIdeaFormOpen(false);
-    setEditingIdeaId(null);
-    setIdeaForm(EMPTY_IDEA_FORM);
-  };
-
-  const handleSaveIdea = async (e) => {
+  // 연구과제 저장/삭제
+  const handleSaveProject = async (e) => {
     e.preventDefault();
-    if (!isAdmin) return;
-    if (!ideaForm.title.trim() || !ideaForm.body.trim()) return;
-
-    const today = new Date().toISOString().slice(0, 10);
+    if (!isResearcher) return;
     const payload = {
-      title: ideaForm.title.trim(),
-      body: ideaForm.body.trim(),
-      category: ideaForm.category,
-      status: ideaForm.status,
-      updatedAt: today,
+      ...projectForm,
+      progress: Number(projectForm.progress),
     };
-
     try {
-      if (editingIdeaId && !isUsingSampleIdeas) {
-        await updateDoc(doc(db, 'ideas', editingIdeaId), payload);
+      if (editingProjectId && !isSampleProjects) {
+        await updateDoc(doc(db, 'projects', editingProjectId), payload);
       } else {
-        await addDoc(collection(db, 'ideas'), {
+        await addDoc(collection(db, 'projects'), {
           ...payload,
           createdAt: serverTimestamp(),
         });
       }
-      closeIdeaForm();
-    } catch (error) {
-      alert(`저장 실패 (Firestore 보안 규칙을 확인하세요): ${error.message}`);
+      setIsProjectFormOpen(false);
+      setEditingProjectId(null);
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
     }
   };
 
-  const handleDeleteIdea = async (id) => {
-    if (!isAdmin || isUsingSampleIdeas) return;
+  // 연구원 업무 저장/상태변경/삭제
+  const handleSaveTask = async (e) => {
+    e.preventDefault();
+    if (!isResearcher) return;
     try {
-      await deleteDoc(doc(db, 'ideas', id));
-    } catch (error) {
-      alert(`삭제 실패: ${error.message}`);
+      if (editingTaskId && !isSampleTasks) {
+        await updateDoc(doc(db, 'tasks', editingTaskId), taskForm);
+      } else {
+        await addDoc(collection(db, 'tasks'), {
+          ...taskForm,
+          createdAt: serverTimestamp(),
+        });
+      }
+      setIsTaskFormOpen(false);
+      setEditingTaskId(null);
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    }
+  };
+
+  const handleToggleTaskStatus = async (task) => {
+    if (!isResearcher || isSampleTasks) return;
+    const nextIdx = (TASK_STATUSES.indexOf(task.status) + 1) % TASK_STATUSES.length;
+    await updateDoc(doc(db, 'tasks', task.id), {
+      status: TASK_STATUSES[nextIdx],
+    });
+  };
+
+  // 미팅 기록 저장
+  const handleSaveMeeting = async (e) => {
+    e.preventDefault();
+    if (!isResearcher) return;
+    try {
+      if (editingMeetingId && !isSampleMeetings) {
+        await updateDoc(doc(db, 'meetings', editingMeetingId), meetingForm);
+      } else {
+        await addDoc(collection(db, 'meetings'), {
+          ...meetingForm,
+          createdAt: serverTimestamp(),
+        });
+      }
+      setIsMeetingFormOpen(false);
+      setEditingMeetingId(null);
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    }
+  };
+
+  // AI 미팅 분석 호출 (Vercel Serverless Function)
+  const handleAnalyzeMeeting = async (meeting) => {
+    setAiLoadingId(meeting.id);
+    try {
+      const res = await fetch('/api/analyze-meeting', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: meeting.title,
+          attendees: meeting.attendees,
+          notes: meeting.notes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'AI 분석 중 오류가 발생했습니다.');
+        return;
+      }
+      setAiResults((prev) => ({ ...prev, [meeting.id]: data }));
+    } catch (err) {
+      alert(`네트워크 오류: ${err.message}`);
+    } finally {
+      setAiLoadingId(null);
+    }
+  };
+
+  // AI가 추출한 후속 업무를 Firestore tasks에 바로 추가
+  const handleAddAiTask = async (item, meetingTitle) => {
+    if (!isResearcher) return;
+    try {
+      await addDoc(collection(db, 'tasks'), {
+        title: item.title,
+        assignee: item.assignee || '미정',
+        project: meetingTitle,
+        priority: item.priority || '보통',
+        dueDate: '',
+        status: '대기',
+        createdAt: serverTimestamp(),
+      });
+      alert(`"${item.title}" 업무가 [연구원별 업무] 탭에 추가되었습니다!`);
+    } catch (err) {
+      alert(`업무 추가 실패: ${err.message}`);
     }
   };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* 상단 헤더 - NEEDs Lab (경상국립대학교 차세대 에너지 환경 기계 연구실) 테마 */}
+      {/* 상단 헤더 */}
       <header className="border-b border-[#1b3a5c] bg-[#0f2942] text-white shadow-sm">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -327,27 +431,40 @@ export default function App() {
                 </a>
               </div>
               <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                차세대 에너지 환경 기계 연구실 · 연구 아카이브
+                차세대 에너지 환경 기계 연구실 · 통합 연구 허브
               </h1>
               <p className="mt-0.5 text-xs text-slate-300">
                 Next-generation Energy and Environmental Devices Laboratory
               </p>
             </div>
 
-            {/* Google 로그인 / 로그아웃 */}
-            <div className="flex items-center gap-3">
+            {/* 로그인 & 권한 관리 */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsMemberModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-400/40 bg-teal-500/20 px-3 py-1.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/30"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  연구원 권한 관리 ({labMembers.length})
+                </button>
+              )}
+
               {user ? (
-                <div className="flex items-center gap-2.5">
-                  <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-slate-100 backdrop-blur-sm">
-                    {isAdmin && (
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-slate-100">
+                    {isResearcher && (
                       <ShieldCheck className="h-4 w-4 text-teal-300" />
                     )}
                     <span>{user.email}</span>
-                    {isAdmin && (
-                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] font-bold text-teal-200">
-                        관리자
-                      </span>
-                    )}
+                    <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] font-bold text-teal-200">
+                      {isAdmin
+                        ? '관리자'
+                        : isResearcher
+                          ? '연구원'
+                          : '방문자'}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -371,41 +488,123 @@ export default function App() {
             </div>
           </div>
 
-          {/* 탭 전환 버튼 */}
-          <nav className="flex w-fit rounded-xl bg-white/10 p-1">
+          {/* 4개 통합 탭 */}
+          <nav className="flex flex-wrap gap-1 rounded-xl bg-white/10 p-1">
             <button
               type="button"
               onClick={() => setActiveTab('archive')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
                 activeTab === 'archive'
                   ? 'bg-white text-[#0f2942] shadow-sm'
                   : 'text-slate-200 hover:text-white'
               }`}
             >
               <BookOpen className="h-4 w-4" />
-              연구 아카이브 ({papers.length})
+              논문 &amp; 연구자료 ({papers.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('ideas')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                activeTab === 'ideas'
+              onClick={() => setActiveTab('projects')}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                activeTab === 'projects'
                   ? 'bg-white text-[#0f2942] shadow-sm'
                   : 'text-slate-200 hover:text-white'
               }`}
             >
-              <Lightbulb className="h-4 w-4" />
-              콘텐츠 아이디어 ({ideas.length})
+              <FolderKanban className="h-4 w-4" />
+              연구과제 ({projects.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tasks')}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                activeTab === 'tasks'
+                  ? 'bg-white text-[#0f2942] shadow-sm'
+                  : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              연구원별 업무 ({tasks.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('meetings')}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                activeTab === 'meetings'
+                  ? 'bg-white text-[#0f2942] shadow-sm'
+                  : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <Calendar className="h-4 w-4" />
+              미팅 기록 &amp; AI 분석 ({meetings.length})
             </button>
           </nav>
         </div>
       </header>
 
+      {/* 관리자 전용: 연구원 권한 관리 모달 */}
+      {isAdmin && isMemberModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                연구원 접근 권한 관리
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsMemberModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              등록된 Google 이메일을 가진 연구원은 미공개 과제, 업무, 미팅
+              기록을 열람하고 작성할 수 있습니다.
+            </p>
+            <form onSubmit={handleAddMember} className="mt-4 flex gap-2">
+              <input
+                type="email"
+                required
+                value={newMemberEmail}
+                onChange={(e) => setNewMemberEmail(e.target.value)}
+                placeholder="연구원 구글 이메일 입력"
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#0f2942] px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+              >
+                <UserPlus className="h-4 w-4" />
+                추가
+              </button>
+            </form>
+            <ul className="mt-4 max-h-48 space-y-2 overflow-y-auto">
+              {labMembers.map((m) => (
+                <li
+                  key={m.id}
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                >
+                  <span className="font-medium text-slate-700">{m.email}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveMember(m.id)}
+                    className="text-red-500 hover:text-red-700"
+                  >
+                    삭제
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {/* 메인 콘텐츠 */}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {activeTab === 'archive' ? (
+        {/* 1. 논문 & 연구자료 탭 (공개) */}
+        {activeTab === 'archive' && (
           <section className="space-y-6">
-            {/* 검색 & 태그 필터 + 관리자 추가 버튼 */}
             <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
@@ -415,16 +614,29 @@ export default function App() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="논문 제목, 요약, 저자, 키워드로 검색하세요..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-sm focus:border-teal-500 focus:bg-white focus:outline-none"
                   />
                 </div>
-                {isAdmin && (
+                {isResearcher && (
                   <button
                     type="button"
-                    onClick={openCreatePaperForm}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                    onClick={() => {
+                      setEditingPaperId(null);
+                      setPaperForm({
+                        title: '',
+                        summary: '',
+                        tagsText: '',
+                        authors: '',
+                        year: new Date().getFullYear().toString(),
+                        paperStatus: '초고 작성',
+                        linkType: 'DOI',
+                        linkUrl: '',
+                      });
+                      setIsPaperFormOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0f2942] px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
                   >
-                    <Plus className="h-4 w-4" />새 연구 자료 등록
+                    <Plus className="h-4 w-4" />새 논문/자료 등록
                   </button>
                 )}
               </div>
@@ -437,7 +649,7 @@ export default function App() {
                     onClick={() => setSelectedTag(tag)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                       selectedTag === tag
-                        ? 'bg-indigo-600 text-white'
+                        ? 'bg-[#0f2942] text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -447,435 +659,758 @@ export default function App() {
               </div>
             </div>
 
-            {/* 연구 자료 작성/수정 폼 (관리자 전용) */}
-            {isAdmin && isPaperFormOpen && (
+            {isResearcher && isPaperFormOpen && (
               <form
                 onSubmit={handleSavePaper}
-                className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm"
+                className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm"
               >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                  <h2 className="text-base font-bold text-slate-900">
-                    {editingPaperId ? '연구 자료 수정' : '새 연구 자료 등록'}
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold">
+                    {editingPaperId ? '논문/자료 수정' : '새 논문/자료 등록'}
                   </h2>
                   <button
                     type="button"
-                    onClick={closePaperForm}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    onClick={() => setIsPaperFormOpen(false)}
+                    className="text-slate-400 hover:text-slate-600"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-
                 <div className="mt-4 space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      논문/연구 제목
-                    </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="논문/연구 제목"
+                    value={paperForm.title}
+                    onChange={(e) =>
+                      setPaperForm({ ...paperForm, title: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                  <div className="grid gap-3 sm:grid-cols-4">
                     <input
                       type="text"
-                      required
-                      value={paperForm.title}
+                      placeholder="저자 (예: 김도현, 이서연)"
+                      value={paperForm.authors}
                       onChange={(e) =>
-                        setPaperForm({ ...paperForm, title: e.target.value })
+                        setPaperForm({ ...paperForm, authors: e.target.value })
                       }
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="연도"
+                      value={paperForm.year}
+                      onChange={(e) =>
+                        setPaperForm({ ...paperForm, year: e.target.value })
+                      }
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <select
+                      value={paperForm.paperStatus}
+                      onChange={(e) =>
+                        setPaperForm({
+                          ...paperForm,
+                          paperStatus: e.target.value,
+                        })
+                      }
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    >
+                      {PAPER_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="태그 (쉼표 구분)"
+                      value={paperForm.tagsText}
+                      onChange={(e) =>
+                        setPaperForm({ ...paperForm, tagsText: e.target.value })
+                      }
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                     />
                   </div>
-
-                  <div className="grid gap-4 sm:grid-cols-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        저자
-                      </label>
-                      <input
-                        type="text"
-                        value={paperForm.authors}
-                        onChange={(e) =>
-                          setPaperForm({
-                            ...paperForm,
-                            authors: e.target.value,
-                          })
-                        }
-                        placeholder="예: 김도현, 이서연"
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        연도
-                      </label>
-                      <input
-                        type="text"
-                        value={paperForm.year}
-                        onChange={(e) =>
-                          setPaperForm({ ...paperForm, year: e.target.value })
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        태그 (쉼표로 구분)
-                      </label>
-                      <input
-                        type="text"
-                        value={paperForm.tagsText}
-                        onChange={(e) =>
-                          setPaperForm({
-                            ...paperForm,
-                            tagsText: e.target.value,
-                          })
-                        }
-                        placeholder="예: 열유체, CFD, 3D프린팅"
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        외부 링크 종류
-                      </label>
-                      <select
-                        value={paperForm.linkType}
-                        onChange={(e) =>
-                          setPaperForm({
-                            ...paperForm,
-                            linkType: e.target.value,
-                          })
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      >
-                        <option value="DOI">DOI</option>
-                        <option value="Google Drive">Google Drive</option>
-                        <option value="PDF 링크">PDF 링크</option>
-                      </select>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        외부 파일/논문 URL
-                      </label>
-                      <input
-                        type="url"
-                        value={paperForm.linkUrl}
-                        onChange={(e) =>
-                          setPaperForm({
-                            ...paperForm,
-                            linkUrl: e.target.value,
-                          })
-                        }
-                        placeholder="https://..."
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      연구 요약
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      value={paperForm.summary}
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <select
+                      value={paperForm.linkType}
                       onChange={(e) =>
-                        setPaperForm({ ...paperForm, summary: e.target.value })
+                        setPaperForm({ ...paperForm, linkType: e.target.value })
                       }
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="DOI">DOI</option>
+                      <option value="Google Drive">Google Drive</option>
+                      <option value="Overleaf">Overleaf</option>
+                    </select>
+                    <input
+                      type="url"
+                      placeholder="외부 링크 URL (https://...)"
+                      value={paperForm.linkUrl}
+                      onChange={(e) =>
+                        setPaperForm({ ...paperForm, linkUrl: e.target.value })
+                      }
+                      className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-sm"
                     />
                   </div>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="연구 요약"
+                    value={paperForm.summary}
+                    onChange={(e) =>
+                      setPaperForm({ ...paperForm, summary: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
                 </div>
-
-                <div className="mt-5 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={closePaperForm}
-                    className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    취소
-                  </button>
+                <div className="mt-4 flex justify-end gap-2">
                   <button
                     type="submit"
-                    className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                    className="rounded-xl bg-[#0f2942] px-5 py-2 text-sm font-semibold text-white hover:bg-teal-700"
                   >
-                    {editingPaperId ? '수정 완료' : 'Firestore에 저장'}
+                    Firestore에 저장
                   </button>
                 </div>
               </form>
             )}
 
-            {/* 연구 카드 그리드 */}
-            {filteredPapers.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
-                검색 조건에 맞는 연구 자료가 없습니다.
-              </div>
-            ) : (
-              <div className="grid gap-5 md:grid-cols-2">
-                {filteredPapers.map((paper) => (
-                  <article
-                    key={paper.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-indigo-200 hover:shadow-md"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                        <span>{paper.authors}</span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                            {paper.year}
-                          </span>
-                          {isAdmin && !isUsingSamplePapers && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openEditPaperForm(paper)}
-                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
-                                title="수정"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePaper(paper.id)}
-                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                title="삭제"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <h2 className="mt-2 text-lg font-bold leading-snug text-slate-900">
-                        {paper.title}
-                      </h2>
-                      <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
-                        {paper.summary}
-                      </p>
-                    </div>
-
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(paper.tags || []).map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700"
-                          >
-                            #{tag}
-                          </span>
-                        ))}
-                      </div>
-
-                      <a
-                        href={paper.linkUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-600"
-                      >
-                        {paper.linkType || '링크'} 열기
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        ) : (
-          <section className="space-y-6">
-            {/* 상단 액션 바 */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-slate-600">
-                연구실 홍보, 교육 자료, 기술 블로그 아이디어를 확인하세요.
-                {!isAdmin &&
-                  ' (작성·수정·삭제는 관리자 계정 로그인 후 가능합니다)'}
-              </p>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={openCreateIdeaForm}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+            <div className="grid gap-5 md:grid-cols-2">
+              {filteredPapers.map((paper) => (
+                <article
+                  key={paper.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
                 >
-                  <Plus className="h-4 w-4" />새 아이디어 작성
-                </button>
-              )}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>{paper.authors}</span>
+                      <div className="flex items-center gap-1.5">
+                        {paper.paperStatus && (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 font-medium ${
+                              PAPER_STATUS_STYLES[paper.paperStatus] ||
+                              'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {paper.paperStatus}
+                          </span>
+                        )}
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                          {paper.year}
+                        </span>
+                        {isResearcher && !isSamplePapers && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPaperId(paper.id);
+                                setPaperForm({
+                                  title: paper.title || '',
+                                  summary: paper.summary || '',
+                                  tagsText: (paper.tags || []).join(', '),
+                                  authors: paper.authors || '',
+                                  year: paper.year || '',
+                                  paperStatus: paper.paperStatus || '초고 작성',
+                                  linkType: paper.linkType || 'DOI',
+                                  linkUrl: paper.linkUrl || '',
+                                });
+                                setIsPaperFormOpen(true);
+                              }}
+                              className="p-1 text-slate-400 hover:text-teal-600"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                deleteDoc(doc(db, 'papers', paper.id))
+                              }
+                              className="p-1 text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <h2 className="mt-2 text-lg font-bold text-slate-900">
+                      {paper.title}
+                    </h2>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                      {paper.summary}
+                    </p>
+                  </div>
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(paper.tags || []).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                    <a
+                      href={paper.linkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2942] px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-700"
+                    >
+                      {paper.linkType || '링크'} 열기
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 비공개 탭 접근 제한 안내 */}
+        {activeTab !== 'archive' && !isResearcher && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+            <Lock className="mx-auto h-10 w-10 text-slate-400" />
+            <h2 className="mt-3 text-lg font-bold text-slate-900">
+              연구실 구성원 전용 공간입니다
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-500">
+              미공개 연구과제, 연구원별 업무, 미팅 기록은 등록된 연구원 또는
+              관리자 계정으로 Google 로그인 후 열람할 수 있습니다.
+            </p>
+            {!user && (
+              <button
+                type="button"
+                onClick={handleLogin}
+                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#0f2942] px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+              >
+                <LogIn className="h-4 w-4" />
+                Google 로그인하기
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 2. 연구과제 탭 */}
+        {activeTab === 'projects' && isResearcher && (
+          <section className="space-y-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-600">
+                진행 중인 국가/산학 연구과제별 진행률과 담당자를 관리합니다.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProjectId(null);
+                  setProjectForm({
+                    title: '',
+                    period: '',
+                    lead: '',
+                    progress: 30,
+                    status: '진행 중',
+                    description: '',
+                  });
+                  setIsProjectFormOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0f2942] px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+              >
+                <Plus className="h-4 w-4" />새 연구과제 등록
+              </button>
             </div>
 
-            {/* 작성 / 수정 폼 (관리자 전용) */}
-            {isAdmin && isIdeaFormOpen && (
+            {isProjectFormOpen && (
               <form
-                onSubmit={handleSaveIdea}
-                className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm"
+                onSubmit={handleSaveProject}
+                className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4"
               >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                  <h2 className="text-base font-bold text-slate-900">
-                    {editingIdeaId
-                      ? '아이디어 수정하기'
-                      : '새 아이디어 작성하기'}
-                  </h2>
+                <div className="flex justify-between">
+                  <h2 className="font-bold">연구과제 정보 입력</h2>
                   <button
                     type="button"
-                    onClick={closeIdeaForm}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    onClick={() => setIsProjectFormOpen(false)}
                   >
-                    <X className="h-5 w-5" />
+                    <X className="h-5 w-5 text-slate-400" />
                   </button>
                 </div>
-
-                <div className="mt-4 space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      제목
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={ideaForm.title}
-                      onChange={(e) =>
-                        setIdeaForm({ ...ideaForm, title: e.target.value })
-                      }
-                      placeholder="예: 신입생 대상 OpenFOAM 기초 세미나 자료"
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        카테고리
-                      </label>
-                      <select
-                        value={ideaForm.category}
-                        onChange={(e) =>
-                          setIdeaForm({ ...ideaForm, category: e.target.value })
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      >
-                        {CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        진행 상태
-                      </label>
-                      <select
-                        value={ideaForm.status}
-                        onChange={(e) =>
-                          setIdeaForm({ ...ideaForm, status: e.target.value })
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                      >
-                        {STATUSES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      본문 / 초고 내용
-                    </label>
-                    <textarea
-                      required
-                      rows={4}
-                      value={ideaForm.body}
-                      onChange={(e) =>
-                        setIdeaForm({ ...ideaForm, body: e.target.value })
-                      }
-                      placeholder="핵심 내용, 타겟 독자, 참고할 실험 데이터 등을 적어보세요..."
-                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-5 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={closeIdeaForm}
-                    className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                <input
+                  type="text"
+                  required
+                  placeholder="과제명"
+                  value={projectForm.title}
+                  onChange={(e) =>
+                    setProjectForm({ ...projectForm, title: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <input
+                    type="text"
+                    placeholder="연구기간 (예: 2025.03~2027.02)"
+                    value={projectForm.period}
+                    onChange={(e) =>
+                      setProjectForm({ ...projectForm, period: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="담당 연구원"
+                    value={projectForm.lead}
+                    onChange={(e) =>
+                      setProjectForm({ ...projectForm, lead: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    placeholder="진행률(%)"
+                    value={projectForm.progress}
+                    onChange={(e) =>
+                      setProjectForm({
+                        ...projectForm,
+                        progress: e.target.value,
+                      })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <select
+                    value={projectForm.status}
+                    onChange={(e) =>
+                      setProjectForm({ ...projectForm, status: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                   >
-                    취소
-                  </button>
+                    <option value="기획 중">기획 중</option>
+                    <option value="진행 중">진행 중</option>
+                    <option value="완료">완료</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  placeholder="과제 핵심 목표"
+                  value={projectForm.description}
+                  onChange={(e) =>
+                    setProjectForm({
+                      ...projectForm,
+                      description: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+                <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                    className="rounded-xl bg-[#0f2942] px-5 py-2 text-sm font-semibold text-white hover:bg-teal-700"
                   >
-                    {editingIdeaId ? '수정 완료' : 'Firestore에 저장'}
+                    저장하기
                   </button>
                 </div>
               </form>
             )}
 
-            {/* 아이디어 목록 */}
-            {ideas.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
-                등록된 아이디어가 없습니다.
-              </div>
-            ) : (
-              <div className="grid gap-4">
-                {ideas.map((idea) => (
+            <div className="grid gap-4 md:grid-cols-2">
+              {projects.map((proj) => (
+                <article
+                  key={proj.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                >
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>{proj.period}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-teal-700">
+                        {proj.status}
+                      </span>
+                      {!isSampleProjects && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            deleteDoc(doc(db, 'projects', proj.id))
+                          }
+                          className="text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <h3 className="mt-2 text-lg font-bold text-slate-900">
+                    {proj.title}
+                  </h3>
+                  <p className="mt-1.5 text-sm text-slate-600">
+                    {proj.description}
+                  </p>
+                  <div className="mt-4">
+                    <div className="flex justify-between text-xs font-medium text-slate-700">
+                      <span>담당: {proj.lead}</span>
+                      <span>진행률 {proj.progress}%</span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-teal-600 transition-all"
+                        style={{ width: `${proj.progress}%` }}
+                      />
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 3. 연구원별 업무 탭 */}
+        {activeTab === 'tasks' && isResearcher && (
+          <section className="space-y-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-600">
+                상태 배지를 클릭하면 [대기 → 진행 중 → 완료]로 바로 전환됩니다.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTaskId(null);
+                  setTaskForm({
+                    title: '',
+                    assignee: '',
+                    project: '',
+                    priority: '보통',
+                    dueDate: '',
+                    status: '대기',
+                  });
+                  setIsTaskFormOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0f2942] px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+              >
+                <Plus className="h-4 w-4" />새 업무 추가
+              </button>
+            </div>
+
+            {isTaskFormOpen && (
+              <form
+                onSubmit={handleSaveTask}
+                className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4"
+              >
+                <div className="flex justify-between">
+                  <h2 className="font-bold">연구원 업무 등록</h2>
+                  <button
+                    type="button"
+                    onClick={() => setIsTaskFormOpen(false)}
+                  >
+                    <X className="h-5 w-5 text-slate-400" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="할 일 내용"
+                  value={taskForm.title}
+                  onChange={(e) =>
+                    setTaskForm({ ...taskForm, title: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <input
+                    type="text"
+                    placeholder="담당자"
+                    value={taskForm.assignee}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, assignee: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="연결 과제"
+                    value={taskForm.project}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, project: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <select
+                    value={taskForm.priority}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, priority: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="높음">높음</option>
+                    <option value="보통">보통</option>
+                    <option value="낮음">낮음</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={taskForm.dueDate}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, dueDate: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#0f2942] px-5 py-2 text-sm font-semibold text-white hover:bg-teal-700"
+                  >
+                    저장하기
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-3">
+              {tasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                          PRIORITY_STYLES[task.priority] ||
+                          PRIORITY_STYLES['보통']
+                        }`}
+                      >
+                        {task.priority}
+                      </span>
+                      <span className="text-xs font-semibold text-[#0f2942]">
+                        {task.assignee}
+                      </span>
+                      {task.project && (
+                        <span className="text-xs text-slate-400">
+                          · {task.project}
+                        </span>
+                      )}
+                      {task.dueDate && (
+                        <span className="text-xs text-slate-400">
+                          · 마감 {task.dueDate}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {task.title}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTaskStatus(task)}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
+                        task.status === '완료'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : task.status === '진행 중'
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {task.status}
+                    </button>
+                    {!isSampleTasks && (
+                      <button
+                        type="button"
+                        onClick={() => deleteDoc(doc(db, 'tasks', task.id))}
+                        className="p-1.5 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 4. 미팅 기록 & AI 분석 탭 */}
+        {activeTab === 'meetings' && isResearcher && (
+          <section className="space-y-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-600">
+                미팅 기록을 작성하고 AI 버튼으로 핵심 요약 및 후속 연구 업무를
+                자동 도출하세요.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMeetingId(null);
+                  setMeetingForm({
+                    title: '',
+                    date: new Date().toISOString().slice(0, 10),
+                    attendees: '',
+                    notes: '',
+                  });
+                  setIsMeetingFormOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0f2942] px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+              >
+                <Plus className="h-4 w-4" />새 미팅 기록 작성
+              </button>
+            </div>
+
+            {isMeetingFormOpen && (
+              <form
+                onSubmit={handleSaveMeeting}
+                className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4"
+              >
+                <div className="flex justify-between">
+                  <h2 className="font-bold">미팅 기록 작성</h2>
+                  <button
+                    type="button"
+                    onClick={() => setIsMeetingFormOpen(false)}
+                  >
+                    <X className="h-5 w-5 text-slate-400" />
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="미팅 제목"
+                    value={meetingForm.title}
+                    onChange={(e) =>
+                      setMeetingForm({ ...meetingForm, title: e.target.value })
+                    }
+                    className="sm:col-span-2 rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                  <input
+                    type="date"
+                    value={meetingForm.date}
+                    onChange={(e) =>
+                      setMeetingForm({ ...meetingForm, date: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <input
+                  type="text"
+                  placeholder="참석자 (예: 김덕종 교수님, 김도현, 이서연)"
+                  value={meetingForm.attendees}
+                  onChange={(e) =>
+                    setMeetingForm({
+                      ...meetingForm,
+                      attendees: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="논의 내용, 실험 결과, 결정 사항을 자유롭게 적어주세요..."
+                  value={meetingForm.notes}
+                  onChange={(e) =>
+                    setMeetingForm({ ...meetingForm, notes: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#0f2942] px-5 py-2 text-sm font-semibold text-white hover:bg-teal-700"
+                  >
+                    저장하기
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-4">
+              {meetings.map((meeting) => {
+                const aiResult = aiResults[meeting.id];
+                return (
                   <article
-                    key={idea.id}
+                    key={meeting.id}
                     className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-md bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
-                          {idea.category}
+                      <div>
+                        <span className="text-xs font-medium text-teal-700">
+                          {meeting.date} · {meeting.attendees}
                         </span>
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                            STATUS_BADGE_STYLES[idea.status] ||
-                            STATUS_BADGE_STYLES['아이디어']
-                          }`}
-                        >
-                          {idea.status}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          수정일: {idea.updatedAt}
-                        </span>
+                        <h3 className="mt-1 text-lg font-bold text-slate-900">
+                          {meeting.title}
+                        </h3>
                       </div>
-
-                      {isAdmin && !isUsingSampleIdeas && (
-                        <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={aiLoadingId === meeting.id}
+                          onClick={() => handleAnalyzeMeeting(meeting)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {aiLoadingId === meeting.id
+                            ? 'AI 분석 중...'
+                            : 'AI로 미팅 분석 & 후속 업무 도출'}
+                        </button>
+                        {!isSampleMeetings && (
                           <button
                             type="button"
-                            onClick={() => openEditIdeaForm(idea)}
-                            className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600"
-                            title="수정"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteIdea(idea.id)}
-                            className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                            title="삭제"
+                            onClick={() =>
+                              deleteDoc(doc(db, 'meetings', meeting.id))
+                            }
+                            className="p-1.5 text-slate-400 hover:text-red-600"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
 
-                    <h3 className="mt-3 text-lg font-bold text-slate-900">
-                      {idea.title}
-                    </h3>
-                    <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-600">
-                      {idea.body}
+                    <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+                      {meeting.notes}
                     </p>
+
+                    {/* AI 분석 결과 패널 */}
+                    {aiResult && (
+                      <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-teal-800">
+                          <Sparkles className="h-4 w-4" />
+                          AI 미팅 요약 및 후속 업무 제안
+                        </div>
+                        <p className="mt-2 text-sm text-slate-700">
+                          {aiResult.summary}
+                        </p>
+                        {aiResult.actionItems?.length > 0 && (
+                          <div className="mt-3 space-y-2">
+                            {aiResult.actionItems.map((item, idx) => (
+                              <div
+                                key={idx}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-xs"
+                              >
+                                <div>
+                                  <span className="font-semibold text-slate-900">
+                                    {item.title}
+                                  </span>
+                                  <span className="ml-2 text-slate-500">
+                                    (담당: {item.assignee} · 우선순위:{' '}
+                                    {item.priority})
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAddAiTask(item, meeting.title)
+                                  }
+                                  className="rounded-lg bg-[#0f2942] px-2.5 py-1 font-semibold text-white hover:bg-teal-700"
+                                >
+                                  + 업무에 추가
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </article>
-                ))}
-              </div>
-            )}
+                );
+              })}
+            </div>
           </section>
         )}
       </main>
@@ -884,7 +1419,8 @@ export default function App() {
       <footer className="mt-12 border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p className="font-medium text-slate-700">
-            NEEDs Lab (차세대 에너지 환경 기계 연구실) · 경상국립대학교 403동 305호
+            NEEDs Lab (차세대 에너지 환경 기계 연구실) · 경상국립대학교 403동
+            305호
           </p>
           <p>
             문의: dkim@gnu.ac.kr ·{' '}
