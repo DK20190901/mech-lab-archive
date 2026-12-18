@@ -44,6 +44,7 @@ import {
   INITIAL_TASKS,
 } from './data/sampleData';
 import {
+  analyzeMeetingWithGemini,
   generateContentDraft,
   getStoredGeminiKey,
   removeStoredGeminiKey,
@@ -489,27 +490,18 @@ export default function App() {
     }
   };
 
-  // AI 미팅 분석 호출 (Vercel Serverless Function)
+  // AI 미팅 분석 호출 (브라우저 localStorage 키 직접 사용)
   const handleAnalyzeMeeting = async (meeting) => {
     setAiLoadingId(meeting.id);
     try {
-      const res = await fetch('/api/analyze-meeting', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: meeting.title,
-          attendees: meeting.attendees,
-          notes: meeting.notes,
-        }),
+      const data = await analyzeMeetingWithGemini({
+        title: meeting.title,
+        attendees: meeting.attendees,
+        notes: meeting.notes,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        alert(data.error || 'AI 분석 중 오류가 발생했습니다.');
-        return;
-      }
       setAiResults((prev) => ({ ...prev, [meeting.id]: data }));
     } catch (err) {
-      alert(`네트워크 오류: ${err.message}`);
+      alert(err.message);
     } finally {
       setAiLoadingId(null);
     }
