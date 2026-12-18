@@ -5,7 +5,11 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderKanban,
+  Key,
+  Lightbulb,
   Lock,
   LogIn,
   LogOut,
@@ -33,11 +37,18 @@ import {
 } from 'firebase/firestore';
 import { ADMIN_EMAIL, auth, db, googleProvider } from './firebase';
 import {
+  INITIAL_IDEAS,
   INITIAL_MEETINGS,
   INITIAL_PAPERS,
   INITIAL_PROJECTS,
   INITIAL_TASKS,
 } from './data/sampleData';
+import {
+  generateContentDraft,
+  getStoredGeminiKey,
+  removeStoredGeminiKey,
+  saveStoredGeminiKey,
+} from './utils/gemini';
 
 const PAPER_STATUSES = [
   '초고 작성',
@@ -71,6 +82,16 @@ export default function App() {
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
   const [newMemberEmail, setNewMemberEmail] = useState('');
 
+  // 관리자 전용 Gemini API 키 설정 모달 (localStorage 전용)
+  const [isKeyModalOpen, setIsKeyModalOpen] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() =>
+    getStoredGeminiKey()
+  );
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [hasStoredKey, setHasStoredKey] = useState(() =>
+    Boolean(getStoredGeminiKey())
+  );
+
   const isAdmin = user?.email === ADMIN_EMAIL;
   const isResearcher =
     isAdmin ||
@@ -85,6 +106,22 @@ export default function App() {
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [fsMeetings, setFsMeetings] = useState([]);
   const [meetingsLoaded, setMeetingsLoaded] = useState(false);
+  const [fsIdeas, setFsIdeas] = useState([]);
+  const [ideasLoaded, setIdeasLoaded] = useState(false);
+
+  // 콘텐츠 초고 및 아이디어 상태 & AI 생성
+  const [isIdeaFormOpen, setIsIdeaFormOpen] = useState(false);
+  const [editingIdeaId, setEditingIdeaId] = useState(null);
+  const [ideaForm, setIdeaForm] = useState({
+    title: '',
+    body: '',
+    category: '연구 홍보',
+    status: '초고 작성',
+  });
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiSelectedPaperId, setAiSelectedPaperId] = useState('');
+  const [aiDraftLoading, setAiDraftLoading] = useState(false);
+  const [aiDraftError, setAiDraftError] = useState('');
 
   // 연구 아카이브 필터 & 폼
   const [searchQuery, setSearchQuery] = useState('');
@@ -184,12 +221,21 @@ export default function App() {
       },
       () => setMeetingsLoaded(true)
     );
+    const unsubIdeas = onSnapshot(
+      query(collection(db, 'ideas'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setFsIdeas(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setIdeasLoaded(true);
+      },
+      () => setIdeasLoaded(true)
+    );
     return () => {
       unsubMembers();
       unsubPapers();
       unsubProjects();
       unsubTasks();
       unsubMeetings();
+      unsubIdeas();
     };
   }, []);
 
@@ -208,6 +254,84 @@ export default function App() {
   const meetings =
     meetingsLoaded && fsMeetings.length > 0 ? fsMeetings : INITIAL_MEETINGS;
   const isSampleMeetings = meetingsLoaded && fsMeetings.length === 0;
+
+  const ideas = ideasLoaded && fsIdeas.length > 0 ? fsIdeas : INITIAL_IDEAS;
+  const isSampleIdeas = ideasLoaded && fsIdeas.length === 0;
+
+  // 관리자 전용 Gemini API 키 저장/삭제 (localStorage 전용)
+  const handleSaveGeminiKey = (e) => {
+    e.preventDefault();
+    if (!geminiKeyInput.trim()) return;
+    saveStoredGeminiKey(geminiKeyInput);
+    setHasStoredKey(true);
+    setIsKeyModalOpen(false);
+  };
+
+  const handleDeleteGeminiKey = () => {
+    removeStoredGeminiKey();
+    setGeminiKeyInput('');
+    setHasStoredKey(false);
+  };
+
+  // AI 초고 생성 (gemini-3.5-flash-lite)
+  const handleGenerateAiDraft = async () => {
+    setAiDraftError('');
+    const selectedPaper = papers.find((p) => p.id === aiSelectedPaperId);
+    if (!selectedPaper && !aiTopic.trim()) {
+      setAiDraftError(
+        '연구 주제를 직접 입력하거나 참고할 연구 자료를 선택해 주세요.'
+      );
+      return;
+    }
+
+    setAiDraftLoading(true);
+    try {
+      const result = await generateContentDraft({
+        topic: aiTopic.trim(),
+        paper: selectedPaper || null,
+      });
+      setEditingIdeaId(null);
+      setIdeaForm({
+        title: result.title,
+        category: result.category,
+        status: '초고 작성',
+        body: result.body,
+      });
+      setIsIdeaFormOpen(true);
+    } catch (err) {
+      setAiDraftError(err.message);
+    } finally {
+      setAiDraftLoading(false);
+    }
+  };
+
+  // 콘텐츠 초고/아이디어 Firestore 저장
+  const handleSaveIdea = async (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const payload = {
+      title: ideaForm.title.trim(),
+      body: ideaForm.body.trim(),
+      category: ideaForm.category,
+      status: ideaForm.status,
+      updatedAt: today,
+    };
+    try {
+      if (editingIdeaId && !isSampleIdeas) {
+        await updateDoc(doc(db, 'ideas', editingIdeaId), payload);
+      } else {
+        await addDoc(collection(db, 'ideas'), {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+      }
+      setIsIdeaFormOpen(false);
+      setEditingIdeaId(null);
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    }
+  };
 
   // 로그인 / 로그아웃
   const handleLogin = async () => {
@@ -441,14 +565,30 @@ export default function App() {
             {/* 로그인 & 권한 관리 */}
             <div className="flex flex-wrap items-center gap-2.5">
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setIsMemberModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-400/40 bg-teal-500/20 px-3 py-1.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/30"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  연구원 권한 관리 ({labMembers.length})
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGeminiKeyInput(getStoredGeminiKey());
+                      setIsKeyModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-500/30"
+                  >
+                    <Key className="h-3.5 w-3.5" />
+                    Gemini API 키 설정
+                    {hasStoredKey && (
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsMemberModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-teal-400/40 bg-teal-500/20 px-3 py-1.5 text-xs font-medium text-teal-200 transition hover:bg-teal-500/30"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    연구원 권한 관리 ({labMembers.length})
+                  </button>
+                </>
               )}
 
               {user ? (
@@ -538,9 +678,100 @@ export default function App() {
               <Calendar className="h-4 w-4" />
               미팅 기록 &amp; AI 분석 ({meetings.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ideas')}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                activeTab === 'ideas'
+                  ? 'bg-white text-[#0f2942] shadow-sm'
+                  : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <Lightbulb className="h-4 w-4" />
+              콘텐츠 초고 &amp; 아이디어 ({ideas.length})
+            </button>
           </nav>
         </div>
       </header>
+
+      {/* 관리자 전용: Gemini API 키 설정 모달 (localStorage 전용) */}
+      {isAdmin && isKeyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Key className="h-5 w-5 text-amber-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  Gemini API 키 설정
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsKeyModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
+              입력하신 API 키는 <strong>현재 브라우저(localStorage)</strong>에만
+              안전하게 저장되며, 소스코드나 GitHub에는 절대 올라가지 않습니다.
+            </p>
+            <form onSubmit={handleSaveGeminiKey} className="mt-4 space-y-4">
+              <div className="relative">
+                <input
+                  type={showGeminiKey ? 'text' : 'password'}
+                  required
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  placeholder="AIzaSy... 형태의 Gemini API 키 입력"
+                  className="w-full rounded-xl border border-slate-200 py-2.5 pr-10 pl-3.5 text-sm focus:border-teal-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGeminiKey((v) => !v)}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  title={showGeminiKey ? '숨기기' : '보기'}
+                >
+                  {showGeminiKey ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              <div className="flex items-center justify-between">
+                {hasStoredKey ? (
+                  <button
+                    type="button"
+                    onClick={handleDeleteGeminiKey}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    저장된 키 삭제
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsKeyModalOpen(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#0f2942] px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                  >
+                    브라우저에 저장
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* 관리자 전용: 연구원 권한 관리 모달 */}
       {isAdmin && isMemberModalOpen && (
@@ -869,7 +1100,7 @@ export default function App() {
         )}
 
         {/* 비공개 탭 접근 제한 안내 */}
-        {activeTab !== 'archive' && !isResearcher && (
+        {activeTab !== 'archive' && activeTab !== 'ideas' && !isResearcher && (
           <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
             <Lock className="mx-auto h-10 w-10 text-slate-400" />
             <h2 className="mt-3 text-lg font-bold text-slate-900">
@@ -1410,6 +1641,246 @@ export default function App() {
                   </article>
                 );
               })}
+            </div>
+          </section>
+        )}
+        {/* 5. 콘텐츠 초고 & 아이디어 탭 (공개 열람 + 관리자 전용 AI 생성/저장) */}
+        {activeTab === 'ideas' && (
+          <section className="space-y-6">
+            {/* 관리자 전용: Gemini 3.5 Flash Lite AI 초고 생성 패널 */}
+            {isAdmin && (
+              <div className="rounded-2xl border border-teal-200 bg-gradient-to-br from-teal-50/80 to-white p-6 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-5 w-5 text-teal-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      AI 콘텐츠 초고 생성기 (gemini-3.5-flash-lite)
+                    </h2>
+                  </div>
+                  {!hasStoredKey && (
+                    <button
+                      type="button"
+                      onClick={() => setIsKeyModalOpen(true)}
+                      className="text-xs font-semibold text-amber-700 underline"
+                    >
+                      먼저 상단에서 Gemini API 키를 설정해 주세요
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      1) 기존 연구 자료 선택 (선택 사항)
+                    </label>
+                    <select
+                      value={aiSelectedPaperId}
+                      onChange={(e) => setAiSelectedPaperId(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
+                    >
+                      <option value="">-- 직접 주제 입력하기 --</option>
+                      {papers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      2) 또는 연구 주제 직접 입력
+                    </label>
+                    <input
+                      type="text"
+                      value={aiTopic}
+                      onChange={(e) => setAiTopic(e.target.value)}
+                      disabled={Boolean(aiSelectedPaperId)}
+                      placeholder="예: 전기차 배터리 액체 냉각 채널 연구 홍보 카드뉴스"
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm disabled:bg-slate-100 focus:border-teal-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {aiDraftError && (
+                  <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                    {aiDraftError}
+                  </div>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    disabled={aiDraftLoading}
+                    onClick={handleGenerateAiDraft}
+                    className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {aiDraftLoading
+                      ? 'AI가 초고를 작성하고 있습니다...'
+                      : 'AI로 초고 생성하기'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingIdeaId(null);
+                      setIdeaForm({
+                        title: '',
+                        body: '',
+                        category: '연구 홍보',
+                        status: '아이디어',
+                      });
+                      setIsIdeaFormOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    직접 작성하기
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 관리자 전용: 초고 확인/수정 및 Firestore 저장 폼 */}
+            {isAdmin && isIdeaFormOpen && (
+              <form
+                onSubmit={handleSaveIdea}
+                className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h3 className="text-base font-bold text-slate-900">
+                    {editingIdeaId
+                      ? '콘텐츠 초고 수정'
+                      : '생성된 초고 확인 및 Firestore 저장'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setIsIdeaFormOpen(false)}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="제목"
+                  value={ideaForm.title}
+                  onChange={(e) =>
+                    setIdeaForm({ ...ideaForm, title: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <select
+                    value={ideaForm.category}
+                    onChange={(e) =>
+                      setIdeaForm({ ...ideaForm, category: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm"
+                  >
+                    <option value="교육 콘텐츠">교육 콘텐츠</option>
+                    <option value="연구 홍보">연구 홍보</option>
+                    <option value="기술 블로그">기술 블로그</option>
+                    <option value="논문/세미나">논문/세미나</option>
+                  </select>
+                  <select
+                    value={ideaForm.status}
+                    onChange={(e) =>
+                      setIdeaForm({ ...ideaForm, status: e.target.value })
+                    }
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm"
+                  >
+                    <option value="아이디어">아이디어</option>
+                    <option value="초고 작성">초고 작성</option>
+                    <option value="검토 중">검토 중</option>
+                    <option value="발행 완료">발행 완료</option>
+                  </select>
+                </div>
+                <textarea
+                  required
+                  rows={5}
+                  placeholder="본문 내용"
+                  value={ideaForm.body}
+                  onChange={(e) =>
+                    setIdeaForm({ ...ideaForm, body: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsIdeaFormOpen(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-sm text-slate-600"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#0f2942] px-5 py-2 text-sm font-semibold text-white hover:bg-teal-700"
+                  >
+                    Firestore에 저장
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* 콘텐츠 초고 & 아이디어 목록 */}
+            <div className="grid gap-4">
+              {ideas.map((idea) => (
+                <article
+                  key={idea.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700">
+                        {idea.category}
+                      </span>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                        {idea.status}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        수정일: {idea.updatedAt}
+                      </span>
+                    </div>
+                    {isAdmin && !isSampleIdeas && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingIdeaId(idea.id);
+                            setIdeaForm({
+                              title: idea.title,
+                              body: idea.body,
+                              category: idea.category,
+                              status: idea.status,
+                            });
+                            setIsIdeaFormOpen(true);
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-teal-600"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteDoc(doc(db, 'ideas', idea.id))}
+                          className="p-1.5 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <h3 className="mt-3 text-lg font-bold text-slate-900">
+                    {idea.title}
+                  </h3>
+                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+                    {idea.body}
+                  </p>
+                </article>
+              ))}
             </div>
           </section>
         )}
